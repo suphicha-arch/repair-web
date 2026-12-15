@@ -1,53 +1,43 @@
-const DEMO = !SUPABASE_URL || !SUPABASE_KEY;
-const db = DEMO ? null : supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+// Repair system: custom username/password_hash authentication through secure Supabase RPC.
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
 const STATUS = ["รอดำเนินการ", "กำลังซ่อม", "รออะไหล่", "ซ่อมเสร็จ"];
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
 const day = d => new Date(d).toLocaleDateString("th-TH");
-const load = () => JSON.parse(localStorage.getItem("repairs") || "[]");
-const save = r => localStorage.setItem("repairs", JSON.stringify(r));
-function check({ data, error }) {
-  if (error) { alert("ฐานข้อมูลผิดพลาด: " + error.message); throw error; }
+let user = null;
+const token = () => sessionStorage.getItem("repair_token") || "";
+async function rpc(name, args) {
+  const { data, error } = await db.rpc(name, args);
+  if (error) throw new Error(error.message.replace(/^.*ERROR:\s*/, ""));
   return data;
 }
-const api = {
-  async login(u, p) {
-    if (DEMO) return (u === "admin" && p === "admin123") ? { username: u, role: "admin" }
-      : (u === "tech" && p === "123456") ? { username: u, role: "tech" } : null;
-    return check(await db.rpc("login", { p_username: u, p_password: p }))[0] || null;
-  },
-  async list() {
-    if (DEMO) return load().reverse();
-    return check(await db.from("repairs").select("*").order("id", { ascending: false }));
-  },
-  async get(id) { return (await this.list()).find(r => r.id == id); },
-  async add(row) {
-    if (DEMO) return save([...load(), { ...row, id: Date.now(), status: STATUS[0], note: "", created_at: new Date() }]);
-    check(await db.from("repairs").insert(row));
-  },
-  async update(id, row) {
-    if (DEMO) return save(load().map(r => r.id == id ? { ...r, ...row } : r));
-    check(await db.from("repairs").update(row).eq("id", id));
-  },
-  async remove(id) {
-    if (DEMO) return save(load().filter(r => r.id != id));
-    check(await db.from("repairs").delete().eq("id", id));
+const authReady = (async () => {
+  const page = location.pathname.split("/").pop() || "index.html";
+  const publicPages = ["index.html", "register.html", ""];
+  if (token()) {
+    try { user = await rpc("api_me", { p_token: token() }); }
+    catch { sessionStorage.removeItem("repair_token"); sessionStorage.removeItem("user"); }
   }
-};
-const user = JSON.parse(sessionStorage.getItem("user") || "null");
-const page = location.pathname.split("/").pop() || "index.html";
-if (page !== "index.html") {
-  if (!user) location.replace("index.html");
-  else {
+  if (!publicPages.includes(page) && !user) { location.replace("index.html"); return; }
+  if (user && !publicPages.includes(page)) {
+    if (page === "report.html" && user.role !== "admin") { location.replace("dashboard.html"); return; }
     const links = [["dashboard", "ภาพรวม"], ["new", "แจ้งซ่อม"], ["list", "รายการซ่อม"]];
     if (user.role === "admin") links.push(["report", "รายงาน"]);
     document.body.insertAdjacentHTML("afterbegin", "<nav>" +
-      links.map(([f, t]) => `<a href="${f}.html" class="${page === f + ".html" ? "on" : ""}">${t}</a>`).join("") +
+      links.map(([f,t]) => `<a href="${f}.html" class="${page === f + ".html" ? "on" : ""}">${t}</a>`).join("") +
       `<span>${esc(user.username)} (${esc(user.role)})</span><a href="#" id="out">ออกจากระบบ</a></nav>`);
-    $("out").onclick = () => { sessionStorage.clear(); location.href = "index.html"; };
+    $("out").onclick = async e => { e.preventDefault(); try { await rpc("api_logout", { p_token: token() }); } catch {} sessionStorage.clear(); location.href="index.html"; };
   }
-}
-if (DEMO) document.body.insertAdjacentHTML("afterbegin", '<div class="demo">โหมดสาธิต: ยังไม่ได้เชื่อมต่อ Supabase</div>');
+})();
+const api = {
+  async login(username,password) { return await rpc("api_login", { p_username: username, p_password: password }); },
+  async register(username,password) { return await rpc("api_register", { p_username: username, p_password: password }); },
+  async list() { return await rpc("api_list_repairs", { p_token: token() }); },
+  async get(id) { return (await this.list()).find(r => String(r.id) === String(id)); },
+  async add(row) { return await rpc("api_add_repair", { p_token:token(), p_reporter:row.reporter, p_room:row.room, p_device:row.device, p_problem:row.problem }); },
+  async update(id,row) { return await rpc("api_update_repair", { p_token:token(), p_id:Number(id), p_status:row.status, p_note:row.note || "" }); },
+  async remove(id) { return await rpc("api_delete_repair", { p_token:token(), p_id:Number(id) }); }
+};
 const table = rows => rows.length ? "<table><tr><th>วันที่</th><th>อุปกรณ์</th><th>ห้อง</th><th>ผู้แจ้ง</th><th>สถานะ</th><th></th></tr>" +
   rows.map(r => `<tr><td>${day(r.created_at)}</td><td>${esc(r.device)}</td><td>${esc(r.room)}</td><td>${esc(r.reporter)}</td><td>${esc(r.status)}</td><td><a href="detail.html?id=${r.id}">ดู</a></td></tr>`).join("") + "</table>" : "ยังไม่มีข้อมูล";
 const counts = rows => STATUS.map(s => `<div class="card">${s}<div class="num">${rows.filter(r => r.status === s).length}</div></div>`).join("");

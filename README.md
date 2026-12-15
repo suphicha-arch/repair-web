@@ -1,22 +1,44 @@
 # ระบบแจ้งซ่อมแผนกคอมพิวเตอร์
 
-เชื่อมต่อ Supabase Project `repair-system` (ref: `jnoncwlvxhdbevjnkjpx`, region: Mumbai `ap-south-1`). ตาราง `profiles` และ `repairs` พร้อม RLS และ Supabase Auth
+เชื่อมต่อฐานข้อมูล Supabase Project `repair-system` (`jnoncwlvxhdbevjnkjpx`) โดยใช้ตาราง `users` และ `password_hash` (bcrypt ผ่าน pgcrypto) ไม่ใช้ Supabase Auth ในการเข้าสู่ระบบของเว็บไซต์
 
-## เริ่มต้น
-1. เปิดโฟลเดอร์ใน VS Code และใช้ Live Server หรือ static hosting (อย่าเปิดด้วย `file://`)
-2. เปิด `register.html` สมัครด้วยอีเมลและรหัสผ่านอย่างน้อย 8 ตัวอักษร
-3. หากต้องยืนยันอีเมล ให้กดลิงก์จากอีเมลก่อนเข้าสู่ระบบ
-4. บัญชีใหม่ได้สิทธิ์ `tech` อัตโนมัติ
-5. ตั้ง Admin: หลังสมัครและยืนยันอีเมล ให้เปิด Supabase Dashboard > SQL Editor แล้วรันคำสั่งนี้ โดยแทนอีเมลจริง
+## เริ่มต้นใช้งาน
+1. แตกไฟล์ ZIP แล้วเปิดโฟลเดอร์ `repair-web` ด้วย VS Code
+2. ติดตั้งส่วนขยาย Live Server
+3. เปิด `register.html` ด้วย Live Server
+4. สมัครบัญชีผู้ดูแลระบบเริ่มต้นด้วยชื่อผู้ใช้ `admin123` และรหัสผ่าน `123456`
+5. เปิด Supabase Dashboard > SQL Editor แล้วรันคำสั่งเลื่อนสิทธิ์บัญชีแรกเป็น Admin:
 
 ```sql
-update public.profiles set role = 'admin'
-where id = (select id from auth.users where email = 'YOUR_ADMIN_EMAIL');
+UPDATE public.users
+SET role = 'admin'
+WHERE lower(username) = lower('admin123');
 ```
 
-## สิทธิ์
-- ผู้ใช้ที่เข้าสู่ระบบ: อ่าน/สร้าง/แก้ไขรายการซ่อม
-- Admin: เพิ่มสิทธิ์ลบรายการและดูรายงาน
-- ผู้ไม่เข้าสู่ระบบ: ไม่มีสิทธิ์อ่านหรือแก้ไขข้อมูล
+6. กลับไปหน้าเข้าสู่ระบบ แล้วเข้าสู่ระบบด้วย `admin123` / `123456`
+7. บัญชีที่สมัครภายหลังจะได้สิทธิ์ `tech` โดยอัตโนมัติ
 
-ใช้เฉพาะ Publishable key ใน `config.js` ห้ามนำ Secret key หรือ service_role ไปไว้ในเว็บ ตั้งค่า Authentication > URL Configuration ให้ตรงกับ URL ที่เผยแพร่จริง และเพิ่ม URL ของ Live Server ใน Redirect URLs
+> รหัสผ่าน `123456` เป็นรหัสผ่านเริ่มต้นที่เดาง่ายมาก ควรเปลี่ยนเป็นรหัสผ่านที่คาดเดายากก่อนใช้งานจริง
+
+## โครงสร้างข้อมูล
+- `public.users`: `id`, `username` (unique), `password_hash`, `role` (`admin` หรือ `tech`), `created_at`
+- `public.repairs`: `id`, `created_at`, `reporter`, `room`, `device`, `problem`, `status`, `note` และ `created_by_user_id`
+- `private.user_sessions`: เก็บค่า hash ของ session token และวันหมดอายุ ไม่เปิดให้อ่านจากเว็บโดยตรง
+
+รหัสผ่านถูก hash ด้วย bcrypt (pgcrypto) ก่อนบันทึก ไม่มีการเก็บรหัสผ่านแบบข้อความธรรมดา ส่วนการเรียกใช้งานฐานข้อมูลทำผ่าน RPC ที่ตรวจสอบ session token ทุกครั้ง
+
+## สิทธิ์
+- Admin: ดู/เพิ่ม/แก้ไขสถานะและบันทึกงาน/ลบงาน/ดูรายงาน
+- Tech: ดู/เพิ่ม/แก้ไขสถานะและบันทึกงาน แต่ลบงานและดูรายงานไม่ได้
+
+## เมนู
+- ภาพรวม: สรุปจำนวนงานตามสถานะและงานล่าสุด
+- แจ้งซ่อม: กรอกผู้แจ้ง ห้อง อุปกรณ์ และอาการเสีย
+- รายการซ่อม: ค้นหาและกรองตามสถานะ
+- รายละเอียด: เปลี่ยนสถานะและบันทึกผลการซ่อม
+- รายงาน: เฉพาะ Admin สามารถดูสรุปและพิมพ์รายงาน
+
+## สถานะงาน
+`รอดำเนินการ` → `กำลังซ่อม` → `รออะไหล่` → `ซ่อมเสร็จ`
+
+ใช้เฉพาะ Supabase Publishable Key ใน `config.js` ห้ามนำ Secret Key หรือ service_role key ไปไว้ในเว็บไซต์
